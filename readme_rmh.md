@@ -89,6 +89,94 @@ Debug output should include:
     DONE: Install Deno and add to PATH; clear cache with `yt-dlp --rm-cache-dir` after upgrade
     DONE: `-d -D -y` now falls back to Whisper when no subtitles are found, instead of hard erroring
     DONE: `-y` without `-d` still errors with hint to add `-d` to enable Whisper fallback 
+08.25.26 Interesting changes in August needed to maintain downloads > 30MB. 
+
+#### Details for 8/25/26 YT Issue 
+
+You probably will not need an immediate change when #17389 is fixed. The current override is deliberately future-friendly:
+
+```text
+youtube:player_client=default,web_embedded
+```
+
+`default` is not a fixed client—it expands to whatever clients that installed `yt-dlp` considers appropriate. Therefore, future default changes still take effect. `web_embedded` is merely an additional explicit fallback.
+
+I also tested `yt-dlp 2026.08.19` with `--ignore-config`, and it succeeded. Its current authenticated defaults already include `web_embedded`, so our persisted workaround is now effectively redundant. It is harmless, though eventually removing it would reduce configuration clutter and let upstream control the complete selection.
+
+When #17389 closes:
+
+- Keep Deno and `yt-dlp-ejs`; those are ongoing YouTube requirements, not temporary workarounds.
+- Upgrade `yt-dlp`.
+- Test with the config disabled:
+
+```bash
+yt-dlp --ignore-config -v --simulate \
+  --cookies-from-browser chrome \
+  'https://www.youtube.com/watch?v=tSyC5FI4sc0'
+```
+
+- If successful, the explicit player-client line can be removed. In fact, with `2026.08.19`, this test already succeeds here.
+
+### What “clients” mean
+
+YouTube does not expose one universal video API response. Its internal Innertube player API serves many official applications:
+
+- Desktop browser
+- Embedded iframe player
+- Smart TV application
+- Android/iOS applications
+- YouTube Music
+- YouTube Studio
+- Vision Pro and other device applications
+
+Each request identifies itself using a client name and version. YouTube may return different playback URLs, formats, authentication behavior, advertisements, DRM, captions, and restrictions depending on that identity.
+
+`yt-dlp` emulates selected client identities because no single client consistently exposes every useful format. These are HTTP/API personas; `yt-dlp` is not launching an actual television or mobile application.
+
+Some common names are:
+
+| yt-dlp name               | Emulated YouTube application                             |
+|---------------------------|----------------------------------------------------------|
+| `web`                     | Normal desktop web player                                |
+| `web_embedded`            | Player used in embedded YouTube iframes                  |
+| `web_creator`             | YouTube Studio/creator interface                         |
+| `web_music`               | YouTube Music                                            |
+| `tv`                      | Current TVHTML5/Cobalt smart-TV player                   |
+| `tv_downgraded`           | An older-version TVHTML5-compatible persona              |
+| `tv_simply`               | A simplified TV player variant                           |
+| `android_vr` / `visionos` | Device-app personas that sometimes expose usable formats |
+
+The exact defaults change frequently. The official documentation describes how authentication, account type, and JavaScript availability affect selection. [yt-dlp’s current player-client documentation](https://github.com/yt-dlp/yt-dlp/blob/master/README.md) also warns that different clients have different cookie and PO-token requirements.
+
+### Why use TV clients?
+
+Historically, television clients were attractive because they often provided ordinary direct media URLs with fewer browser-specific challenges. They sometimes avoided requirements imposed on the desktop web client, such as:
+
+- JavaScript signature challenges
+- Proof-of-origin tokens
+- SABR-only streaming
+- Certain rate-limit mechanisms
+
+That is not a guaranteed loophole. YouTube can—and does—change the TV API independently. It may introduce DRM, reject authenticated sessions, require new context fields, or return `UNPLAYABLE`.
+
+`tv_downgraded` specifically uses the `TVHTML5` identity with an older client-version style. It is an internal yt-dlp compatibility strategy, not an official product named “YouTube TV Downgraded.”
+
+### What happened in your request
+
+With cookies, the current extractor queried several clients:
+
+```text
+web_embedded → usable
+tv_downgraded → UNPLAYABLE
+```
+
+`yt-dlp` merged the usable results and selected format 18. It did not require every queried client to succeed.
+
+Issue #17389 concerns `tv_downgraded` returning `UNPLAYABLE` for some logged-in users. The added `web_embedded` response supplies a usable fallback while that client is broken. [The pinned upstream workaround](https://github.com/yt-dlp/yt-dlp/issues/17389) reflects exactly that behavior.
+
+When `tv_downgraded` works again, it may contribute additional formats. That could change which format `-f b` selects, but it should not require another emergency configuration change.
+
+The fragile piece is not really the client names—it is YouTube’s moving matrix of authentication, JavaScript challenges, PO tokens, streaming protocols, and client-specific experiments. Keeping `yt-dlp`, EJS, and Deno updated is the durable part of the solution.
 
 #### Details for 9/30/25 YT Issue
 ```properties 
@@ -220,7 +308,7 @@ video-processor -w medium -b anthropic -l claude-opus-4-20250514     -y https://
 🔁 Normalized Cost and Ranking Prediction Table
 
 | Model             | Input Norm | Output Norm | Summary Rank |
-| ----------------- | ---------- | ----------- | ------------ |
+|-------------------|------------|-------------|--------------|
 | Claude Opus 4     | 5.00       | 5.00        | **1**        |
 | Claude Sonnet 4   | 1.00       | 1.00        | **2**        |
 | GPT‑4.1           | 0.67       | 0.53        | **3**        |
@@ -234,7 +322,7 @@ video-processor -w medium -b anthropic -l claude-opus-4-20250514     -y https://
 📊 Raw Cost Table
 
 | Model             | Input (\$/M tok) | Output (\$/M tok) |
-| ----------------- | ---------------- | ----------------- |
+|-------------------|------------------|-------------------|
 | GPT‑4.1           | 2.00             | 8.00              |
 | GPT‑4.1‑mini      | 0.40             | 1.60              |
 | GPT‑4o            | 5.00             | 20.00             |
@@ -257,17 +345,17 @@ o4-mini-2025-04-16
 
 #### Overall Effectiveness and Cost Ranking 
 
-| Model               | Input norm | Output norm | Rank (Group 1)        |
-|---------------------|------------|-------------|------------------------|
-| o3                  | 1.82       | 1.82        | 1                      |
-| Opus 4              | 13.64      | 17.05       | 2                      |
-| o4‑mini             | 1.00       | 1.00        | 3                      |
-| GPT‑4.1             | 1.82       | 1.82        | 4                      |
-| GPT‑4.1‑mini        | 0.36       | 0.36        | 5                      |
-| Sonnet 4            | 2.73       | 3.41        | 6                      |
-| GPT‑4o              | 4.55       | 4.55        | (Not in Group 1)       |
-| GPT‑4o‑mini         | 0.55       | 0.55        | (Not in Group 1)       |
-| Codex‑mini‑latest   | 1.36       | 1.36        | (Not in Group 1)       |
+| Model             | Input norm | Output norm | Rank (Group 1)   |
+|-------------------|------------|-------------|------------------|
+| o3                | 1.82       | 1.82        | 1                |
+| Opus 4            | 13.64      | 17.05       | 2                |
+| o4‑mini           | 1.00       | 1.00        | 3                |
+| GPT‑4.1           | 1.82       | 1.82        | 4                |
+| GPT‑4.1‑mini      | 0.36       | 0.36        | 5                |
+| Sonnet 4          | 2.73       | 3.41        | 6                |
+| GPT‑4o            | 4.55       | 4.55        | (Not in Group 1) |
+| GPT‑4o‑mini       | 0.55       | 0.55        | (Not in Group 1) |
+| Codex‑mini‑latest | 1.36       | 1.36        | (Not in Group 1) |
 
 From this table and experience, perform a close analysis of: 
 * Sonnet 4: the previous winner 
