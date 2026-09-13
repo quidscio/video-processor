@@ -11,10 +11,12 @@ import re
 import shutil
 import glob
 import tempfile
+import shlex
 from pathlib import Path
 from datetime import datetime
 import importlib.resources as pkg_resources
 from .config import WHISPER_MODEL, MODEL, TOKEN_LIMIT
+from .yt_dlp_runner import get_metadata, log_environment, run_yt_dlp, failure_message
 
 # Package version for --version flag
 try:
@@ -167,7 +169,7 @@ class VersionedHelpCommand(click.Command):
 @click.option(
     "-D", "--debug",
     is_flag=True,
-    help="Show debug output (commands and yt-dlp logs) when downloading captions."
+    help="Show runtime paths, exact commands, verbose yt-dlp logs, stage timings and failures."
 )
 @click.option(
     "-w", "--whisper-model",
@@ -201,8 +203,8 @@ class VersionedHelpCommand(click.Command):
 )
 @click.option(
     "--yt-cookies",
-    default="chrome", metavar="BROWSER", show_default=True, hidden=True,
-    help="Browser to pull cookies from for yt-dlp (default: chrome). Pass empty string to disable."
+    default="chrome", metavar="BROWSER", show_default=True,
+    help="Browser cookies for yt-dlp. Default: Chrome, with an anonymous retry on 'Video unavailable'. Explicit BROWSER disables that retry; pass an empty string to disable cookies."
 )
 @click.option(
     "--init-config",
@@ -254,7 +256,7 @@ def main(
     click.echo(f"== Video Processor {ver} {timestamp} ==")
     
     # Log the command line execution
-    command_line = ' '.join(sys.argv)
+    command_line = shlex.join(sys.argv)
     click.echo(f".. Executing {command_line}")
 
     # Bootstrap project-local config and symlink into user XDG config area
@@ -322,25 +324,17 @@ def main(
             click.echo(f".. Reading plain-text transcript: {source}")
             srt_text = None  # handled below
     elif youtube:
-        click.echo(f".. Seeking subtitles for {source}")
+        allow_anonymous_retry = (
+            click.get_current_context().get_parameter_source("yt_cookies")
+            == click.core.ParameterSource.DEFAULT
+        )
+        if debug:
+            log_environment(yt_cookies)
+            click.echo(f"__ Anonymous retry on 'Video unavailable': {'enabled' if allow_anonymous_retry else 'disabled (explicit cookie option)'}", err=True)
         if download_video:
             click.echo(f".. Downloading full video for {source}")
             # sanitize title for output basename (slugify like for SRT)
-            try:
-                # Don't use check=True since yt-dlp may have warnings but still succeed
-                result = subprocess.run(
-                    ["yt-dlp", "--get-title", "-q", source],
-                    capture_output=True, text=True
-                )
-                # Check if we got a title, regardless of return code (yt-dlp may return non-zero with warnings)
-                if result.stdout.strip():
-                    title = result.stdout.strip()
-                else:
-                    title = None
-            except Exception as e:
-                title = None
-                if debug:
-                    click.echo(f"__ Title extraction exception: {e}", err=True)
+            title = get_metadata(source, "title", debug=debug)
             # Add timestamp suffix to video files
             timestamp_suffix = generate_timestamp_suffix(backend_used, llm_model)
             if title:
@@ -350,28 +344,39 @@ def main(
             else:
                 # Fallback to video ID if title extraction fails
                 out_template = f"%(id)s{timestamp_suffix}.%(ext)s"
-            cmd_vid = ["yt-dlp"]
-            if not debug:
-                cmd_vid += ["-q", "--no-warnings"]
-            # Select best single file format (highest resolution) - use "b" to suppress warning
-            cmd_vid += ["--no-mtime", "--no-continue", "-f", "b"]
+            cmd_vid = []
+            # Prefer MP4 video with M4A audio (or combined MP4), then other formats.
+            cmd_vid += [
+                "--no-mtime", "--no-continue", "-f",
+                "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b",
+            ]
             if yt_cookies:
                 cmd_vid += ["--cookies-from-browser", yt_cookies]
+            else:
+                cmd_vid += ["--no-cookies", "--no-cookies-from-browser"]
             cmd_vid += ["-o", out_template, source]
-            if debug:
-                click.echo(f"__ Running video download: {' '.join(cmd_vid)}", err=True)
             try:
-                subprocess.run(cmd_vid, check=True)
+                result = run_yt_dlp(cmd_vid, stage="video download", debug=debug)
+                if (result.returncode and yt_cookies and allow_anonymous_retry
+                        and "Video unavailable" in (result.stderr or "")):
+                    click.echo(f".. {failure_message('Video download with browser cookies', result)}", err=True)
+                    click.echo(".. Retrying video download once without cookies", err=True)
+                    anonymous_cmd = cmd_vid.copy()
+                    cookie_index = anonymous_cmd.index("--cookies-from-browser")
+                    anonymous_cmd[cookie_index:cookie_index + 2] = ["--no-cookies", "--no-cookies-from-browser"]
+                    result = run_yt_dlp(anonymous_cmd, stage="video download (anonymous retry)", debug=debug)
+                    if not result.returncode:
+                        yt_cookies = ""
+                        click.echo(".. Anonymous video download succeeded; using no cookies for subtitles", err=True)
+                if result.returncode:
+                    raise RuntimeError(failure_message("Video download", result))
                 if title:
                     slug = slugify_filename_component(title)
                     base_pattern = f"{slug}{timestamp_suffix}.*"
                 else:
                     try:
-                        video_id = subprocess.run(
-                            ["yt-dlp", "--get-id", "-q", source],
-                            check=True, capture_output=True, text=True
-                        ).stdout.strip()
-                        base_pattern = f"{video_id}{timestamp_suffix}.*"
+                        video_id = get_metadata(source, "id", debug=debug)
+                        base_pattern = f"{video_id or '*'}{timestamp_suffix}.*"
                     except Exception:
                         base_pattern = f"*{timestamp_suffix}.*"
                 downloaded_video_file = None
@@ -379,15 +384,31 @@ def main(
                     if os.path.isfile(video_file):
                         strip_media_creation_time(Path(video_file), debug=debug)
                         downloaded_video_file = video_file
+                if downloaded_video_file and Path(downloaded_video_file).suffix.lower() == ".webm":
+                    click.echo(
+                        f"Warning: No suitable MP4 video/audio combination was available; "
+                        f"saved WebM instead: {downloaded_video_file}",
+                        err=True,
+                    )
             except Exception as e:
                 raise click.ClickException(f"Error downloading video: {e}")
+        click.echo(f".. Seeking subtitles for {source}")
         from .downloader import download_srt
         try:
-            srt_text = download_srt(source, debug=debug, backend=backend_used, model=llm_model, yt_cookies=yt_cookies)
+            try:
+                srt_text = download_srt(source, debug=debug, backend=backend_used, model=llm_model, yt_cookies=yt_cookies)
+            except RuntimeError as err:
+                if not (yt_cookies and allow_anonymous_retry and "Video unavailable" in str(err)):
+                    raise
+                click.echo(f".. Subtitle retrieval with browser cookies failed: {err}", err=True)
+                click.echo(".. Retrying subtitle retrieval once without cookies", err=True)
+                srt_text = download_srt(source, debug=debug, backend=backend_used, model=llm_model, yt_cookies="")
         except RuntimeError as err:
+            if debug:
+                click.echo(f"__ Subtitle retrieval failed: {err}", err=True)
             if not download_video or not downloaded_video_file:
                 raise click.ClickException(str(err))
-            click.echo(f".. No subtitles found; falling back to Whisper transcription", err=True)
+            click.echo(f".. Subtitle retrieval unsuccessful; falling back to Whisper transcription", err=True)
             from .converter import transcribe_to_srt
             srt_text = transcribe_to_srt(downloaded_video_file, whisper_model, debug=debug, backend=backend_used, model=llm_model)
     else:
@@ -491,19 +512,8 @@ def main(
     else:
         if output is None:
             # Auto-generate filename from video title
-            try:
-                # Don't use check=True since yt-dlp may have warnings but still succeed
-                result = subprocess.run(
-                    ["yt-dlp", "--get-title", "-q", source],
-                    capture_output=True, text=True
-                )
-                # Check if we got a title, regardless of return code (yt-dlp may return non-zero with warnings)
-                if result.stdout.strip():
-                    title = result.stdout.strip()
-                else:
-                    title = os.path.splitext(os.path.basename(source))[0]
-            except Exception:
-                title = os.path.splitext(os.path.basename(source))[0]
+            title = get_metadata(source, "title", debug=debug) if youtube else None
+            title = title or os.path.splitext(os.path.basename(source))[0]
             # Use proper filename cleaning function
             slug = slugify_filename_component(title)
             # Add timestamp suffix to MD files

@@ -45,9 +45,13 @@ If you are not publishing to PyPI, you do not need `python -m build` or `twine`.
   python -m pip install --upgrade yt-dlp
   ```
 
-- **Google Chrome sign-in (required for large YouTube videos)**:
-  YouTube enforces an authenticated download limit of roughly 30 MB for unauthenticated requests.
-  Chrome must be installed and signed in to a Google account **in the same environment where
+- **Browser cookies (Chrome by default)**:
+  Video and subtitle downloads use Chrome cookies first. If the default run
+  fails with `Video unavailable`, video-processor retries once without cookies.
+  After a successful anonymous video download, subtitle retrieval also uses no cookies.
+  Explicit `--yt-cookies chrome` or `--yt-cookies firefox` uses that browser without
+  an anonymous retry; `--yt-cookies ''` disables cookies from the start.
+  For the Chrome setup below, install and sign in **in the same environment where
   `video-processor` runs** (i.e. WSL, not Windows Chrome).
 
   Install Chrome on Debian/WSL if not present:
@@ -62,7 +66,7 @@ If you are not publishing to PyPI, you do not need `python -m build` or `twine`.
   google-chrome-stable --window-size=1280,900 &
   ```
 
-  Once signed in, `video-processor` will use Chrome cookies automatically — no extra flags needed:
+  Once signed in, the default command uses Chrome cookies with the fallback above:
   ```bash
   video-processor -y https://youtu.be/VIDEO_ID
   ```
@@ -164,6 +168,17 @@ python3 -m video_processor.cli --help
 
 **NOTE:** When bumping the version, change only `pyproject.toml` and then rebuild to see the new version id.
 
+Run the YouTube regression checks from the project directory:
+
+```bash
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+These checks cover debug output, cookie retries, MP4 preference, WebM warnings,
+and subtitle fallback. Format-selection checks use local metadata with the real
+yt-dlp executable and do not download media or contact YouTube. Those checks are
+skipped if yt-dlp is not installed alongside the Python interpreter running them.
+
 # Output behavior:
 ```bash
 # default (no -o): auto-save to title-derived filename
@@ -185,6 +200,60 @@ video-processor -T my_transcript.log
 **Output Artifacts**
 SRT transcripts are always saved to the working directory with the same timestamp suffix as other outputs.
 With `--debug`, the intermediate WAV is also saved for inspection.
+
+For YouTube troubleshooting, `-D` also prints the Python/package location,
+working directory, dependency paths and browser-cookie selection. Every yt-dlp
+stage logs its exact shell-quoted command, exit code and elapsed time, with
+`--verbose` enabled to show yt-dlp's version, loaded configuration, dependencies,
+JavaScript runtime and extractor diagnostics. Metadata stdout stays separate
+from diagnostic output. Video and subtitle logs stream to stderr; metadata logs
+are shown when each lookup finishes. Subtitle failures include the original
+yt-dlp error and show which fallback was attempted and which files were produced.
+
+Capture a diagnostic run in Bash (this performs the usual download and processing):
+```bash
+set -o pipefail
+video-processor -D -d -y 'https://www.youtube.com/watch?v=VIDEO_ID' 2>&1 | tee video-processor-debug.log
+```
+
+For `Video unavailable`, first check playback in your browser. To compare modes
+without automatic fallback, use `--yt-cookies chrome` versus `--yt-cookies ''`.
+
+| Cookie option | Download behavior |
+| --- | --- |
+| Omitted | Chrome first; retry once anonymously on `Video unavailable` |
+| `--yt-cookies chrome` (or another browser) | Use the requested browser; no anonymous retry |
+| `--yt-cookies ''` | Disable cookies immediately; no cookie retry |
+
+`--yt-cookies` takes a value; it is not a standalone switch to omit cookies.
+For video and subtitle downloads, the empty string disables both cookie-file
+loading and browser-cookie extraction, including settings inherited from yt-dlp
+configuration files.
+Authentication can change which YouTube clients yt-dlp uses, so
+refreshing cookies does not necessarily resolve a failure with those clients. Metadata naming
+lookups currently do not request browser cookies; the debug log identifies these
+separately. yt-dlp configuration files still apply to all commands.
+
+To isolate local yt-dlp configuration without downloading media:
+```bash
+yt-dlp --ignore-config --verbose --simulate -f 'bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b' 'https://www.youtube.com/watch?v=VIDEO_ID'
+yt-dlp --ignore-config --verbose --simulate -f 'bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b' --cookies-from-browser chrome 'https://www.youtube.com/watch?v=VIDEO_ID'
+```
+
+Full video downloads prefer MP4: select MP4 video with M4A audio and merge with
+ffmpeg, or select a combined MP4. If neither is available, download the best other
+format. MP4 takes priority even when another container offers higher resolution.
+When the saved fallback is WebM, a warning names the file (including without `-D`).
+This is a download preference; existing files are not converted or renamed.
+
+MP4 and WebM are containers, not resolution or quality levels. They can contain
+the same video stream. The current policy prefers MP4 over resolution if those
+preferences conflict; it does not select the highest resolution first and then
+use MP4 only as a tie-breaker. MP4 output also does not guarantee H.264 video.
+
+If extraction still fails, follow yt-dlp's [update instructions](https://github.com/yt-dlp/yt-dlp#update)
+and [JavaScript runtime setup](https://github.com/yt-dlp/yt-dlp/wiki/EJS).
+
 # One-off backend/host override (does not require editing config.toml):
 ```bash
 # override LLM backend

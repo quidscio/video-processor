@@ -91,6 +91,33 @@ Debug output should include:
     DONE: `-y` without `-d` still errors with hint to add `-d` to enable Whisper fallback 
 08.25.26 Interesting changes in August needed to maintain downloads > 30MB. 
 
+#### Details for 9/12/26 YouTube diagnostics and format selection (1.7.8)
+
+For Stanford CME295 Lecture 1 (`Ub3GoFaUcds`), authenticated extraction returned
+`UNPLAYABLE` from both `web_embedded` and `tv_downgraded`, while anonymous
+extraction found usable formats. Refreshing Chrome cookies did not resolve that
+client-path failure. Keep cookies first because other videos have needed them:
+the default now retries once anonymously on `Video unavailable`. An explicit
+`--yt-cookies chrome` disables this retry; `--yt-cookies ''` disables cookies.
+
+The old `-f b` then failed because it required a combined video/audio format.
+Downloads now support separate streams and prefer MP4 video with M4A audio, or
+a combined MP4, before falling back to other formats. Warn if the saved fallback
+is WebM. Keep this MP4-first policy, including when a different container offers
+higher resolution.
+
+The observed lecture downloads had the same 1920x1080 VP9 video at approximately
+30 fps. Both selected video format `616`; MP4 paired it with AAC audio `140-10`,
+while WebM paired it with Opus audio `251-10`. There was no video-resolution
+advantage to WebM in this case. Containers do not inherently imply different
+resolutions, codecs, or picture quality.
+
+`-D` now enables yt-dlp verbose diagnostics for video, metadata, and subtitle
+stages, with executable paths, exact quoted commands, timing, exit codes and
+fallback reasons. Caption errors retain yt-dlp's actual failure details.
+See `README.md` for current usage and `program-flow.md` for the processing flow;
+the August notes below describe the earlier incident and its then-current behavior.
+
 #### Details for 8/25/26 YT Issue 
 
 You probably will not need an immediate change when #17389 is fixed. The current override is deliberately future-friendly:
