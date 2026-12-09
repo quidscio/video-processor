@@ -37,6 +37,9 @@ def get_global_timestamp() -> str:
 def version_banner() -> str:
     return f"Video Processor {_pkg_version} {get_global_timestamp()}"
 
+def is_youtube_availability_error(message: str) -> bool:
+    return "Video unavailable" in message or "Requested format is not available" in message
+
 def show_version(ctx, param, value):
     if value and not ctx.resilient_parsing:
         click.echo(version_banner())
@@ -212,7 +215,7 @@ class VersionedHelpCommand(click.Command):
 @click.option(
     "--yt-cookies",
     default="chrome", metavar="BROWSER", show_default=True,
-    help="Browser cookies for yt-dlp. Default: Chrome, with an anonymous retry on 'Video unavailable'. Explicit BROWSER disables that retry; pass an empty string to disable cookies."
+    help="Use Chrome cookies by default and retry once without cookies if the video or requested format is unavailable. An explicit BROWSER disables the retry. Pass an empty string to disable cookies."
 )
 @click.option(
     "--init-config",
@@ -331,7 +334,7 @@ def main(
         )
         if debug:
             log_environment(yt_cookies)
-            click.echo(f"__ Anonymous retry on 'Video unavailable': {'enabled' if allow_anonymous_retry else 'disabled (explicit cookie option)'}", err=True)
+            click.echo(f"__ Anonymous retry for unavailable video or format: {'enabled' if allow_anonymous_retry else 'disabled (explicit cookie option)'}", err=True)
         if download_video:
             click.echo(f".. Downloading full video for {source}")
             # sanitize title for output basename (slugify like for SRT)
@@ -359,7 +362,7 @@ def main(
             try:
                 result = run_yt_dlp(cmd_vid, stage="video download", debug=debug)
                 if (result.returncode and yt_cookies and allow_anonymous_retry
-                        and "Video unavailable" in (result.stderr or "")):
+                        and is_youtube_availability_error(result.stderr or "")):
                     click.echo(f".. {failure_message('Video download with browser cookies', result)}", err=True)
                     click.echo(".. Retrying video download once without cookies", err=True)
                     anonymous_cmd = cmd_vid.copy()
@@ -399,7 +402,7 @@ def main(
             try:
                 srt_text = download_srt(source, debug=debug, backend=backend_used, model=llm_model, yt_cookies=yt_cookies)
             except RuntimeError as err:
-                if not (yt_cookies and allow_anonymous_retry and "Video unavailable" in str(err)):
+                if not (yt_cookies and allow_anonymous_retry and is_youtube_availability_error(str(err))):
                     raise
                 click.echo(f".. Subtitle retrieval with browser cookies failed: {err}", err=True)
                 click.echo(".. Retrying subtitle retrieval once without cookies", err=True)

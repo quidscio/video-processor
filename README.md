@@ -31,7 +31,7 @@ If you are not publishing to PyPI, you do not need `python -m build` or `twine`.
 
 - `yt-dlp` must be installed and on your PATH if you plan to use `--youtube`.
   ```bash
-  pip install yt-dlp
+  python -m pip install 'yt-dlp[default]'
   ```
 
   Note: As of Debian 12, the package version is years out of date. So symlink to the dev venv
@@ -39,15 +39,16 @@ If you are not publishing to PyPI, you do not need `python -m build` or `twine`.
   ln -s /mnt/c/q/arc/projects/video-processor/.venv/bin/yt-dlp /home/user/bin/yt-dlp
   ```
 
-  To upgrade `yt-dlp`: 
-  ```bash 
+  Upgrade `yt-dlp` and its matching JavaScript challenge solver together.
+  ```bash
   source .venv/bin/activate
-  python -m pip install --upgrade yt-dlp
+  python -m pip install --upgrade 'yt-dlp[default]'
   ```
 
 - **Browser cookies (Chrome by default)**:
   Video and subtitle downloads use Chrome cookies first. If the default run
-  fails with `Video unavailable`, video-processor retries once without cookies.
+  fails with `Video unavailable` or `Requested format is not available`,
+  video-processor retries once without cookies.
   After a successful anonymous video download, subtitle retrieval also uses no cookies.
   Explicit `--yt-cookies chrome` or `--yt-cookies firefox` uses that browser without
   an anonymous retry; `--yt-cookies ''` disables cookies from the start.
@@ -216,12 +217,12 @@ set -o pipefail
 video-processor -D -d -y 'https://www.youtube.com/watch?v=VIDEO_ID' 2>&1 | tee video-processor-debug.log
 ```
 
-For `Video unavailable`, first check playback in your browser. To compare modes
+For `Video unavailable` or `Requested format is not available`, first check playback in your browser. To compare modes
 without automatic fallback, use `--yt-cookies chrome` versus `--yt-cookies ''`.
 
 | Cookie option | Download behavior |
 | --- | --- |
-| Omitted | Chrome first; retry once anonymously on `Video unavailable` |
+| Omitted | Use Chrome first. Retry once anonymously on either availability error above. |
 | `--yt-cookies chrome` (or another browser) | Use the requested browser; no anonymous retry |
 | `--yt-cookies ''` | Disable cookies immediately; no cookie retry |
 
@@ -270,7 +271,7 @@ In that case, you can run directly from the source tree without installing the p
 but you need to install the dependencies manually:
 ```bash
 # Install dependencies manually when `pip install .` is blocked by PEP   668
-pip install openai-whisper srt click requests anthropic python-dotenv tomli yt-dlp
+pip install openai-whisper srt click requests anthropic python-dotenv tomli 'yt-dlp[default]'
 python3 -m video_processor.cli [OPTIONS] SOURCE
 ```
 

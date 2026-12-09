@@ -38,28 +38,33 @@ class YoutubeDiagnosticsTests(unittest.TestCase):
                     self.assertNotIn("Warning:", result.output)
 
     def test_default_video_retries_anonymously_and_reuses_working_mode(self):
-        unavailable = subprocess.CompletedProcess([], 1, "", "ERROR: [youtube] id: Video unavailable")
         success = subprocess.CompletedProcess([], 0, "", "")
-        with patch("video_processor.cli.get_metadata", return_value="Title"), \
-             patch("video_processor.cli.run_yt_dlp", side_effect=[unavailable, success]) as run, \
-             patch("video_processor.cli.glob.glob", return_value=[]), \
-             patch("video_processor.downloader.download_srt", side_effect=RuntimeError("test stop")) as subtitles:
-            result = CliRunner().invoke(main, ["-d", "-y", "https://example.com"])
-        self.assertIn("--cookies-from-browser", run.call_args_list[0].args[0])
-        retry_args = run.call_args_list[1].args[0]
-        self.assertNotIn("--cookies-from-browser", retry_args)
-        self.assertIn("--no-cookies", retry_args)
-        self.assertIn("--no-cookies-from-browser", retry_args)
-        self.assertEqual(subtitles.call_args.kwargs["yt_cookies"], "")
-        self.assertIn("Retrying video download once without cookies", result.output)
-        self.assertIn("Anonymous video download succeeded", result.output)
+        for error in ("Video unavailable", "Requested format is not available. Use --list-formats for a list of available formats"):
+            unavailable = subprocess.CompletedProcess([], 1, "", f"ERROR: [youtube] id: {error}")
+            with self.subTest(error=error), \
+                 patch("video_processor.cli.get_metadata", return_value="Title"), \
+                 patch("video_processor.cli.run_yt_dlp", side_effect=[unavailable, success]) as run, \
+                 patch("video_processor.cli.glob.glob", return_value=[]), \
+                 patch("video_processor.downloader.download_srt", side_effect=RuntimeError("test stop")) as subtitles:
+                result = CliRunner().invoke(main, ["-d", "-y", "https://example.com"])
+                self.assertIn("--cookies-from-browser", run.call_args_list[0].args[0])
+                retry_args = run.call_args_list[1].args[0]
+                self.assertNotIn("--cookies-from-browser", retry_args)
+                self.assertIn("--no-cookies", retry_args)
+                self.assertIn("--no-cookies-from-browser", retry_args)
+                self.assertEqual(subtitles.call_args.kwargs["yt_cookies"], "")
+                self.assertIn("Retrying video download once without cookies", result.output)
+                self.assertIn("Anonymous video download succeeded", result.output)
 
     def test_video_retry_is_limited_to_default_cookies_and_availability_errors(self):
         cases = (
             ([], "Video unavailable", 2),
+            ([], "Requested format is not available", 2),
             ([], "HTTP Error 429", 1),
             (["--yt-cookies", "chrome"], "Video unavailable", 1),
             (["--yt-cookies", ""], "Video unavailable", 1),
+            (["--yt-cookies", "chrome"], "Requested format is not available", 1),
+            (["--yt-cookies", ""], "Requested format is not available", 1),
         )
         for options, error, count in cases:
             with self.subTest(options=options, error=error), \
@@ -82,9 +87,12 @@ class YoutubeDiagnosticsTests(unittest.TestCase):
     def test_subtitle_retry_is_limited_to_default_cookie_availability_errors(self):
         cases = (
             ([], "Video unavailable", ["chrome", ""]),
+            ([], "Requested format is not available", ["chrome", ""]),
             ([], "No English subtitles", ["chrome"]),
             (["--yt-cookies", "chrome"], "Video unavailable", ["chrome"]),
             (["--yt-cookies", ""], "Video unavailable", [""]),
+            (["--yt-cookies", "chrome"], "Requested format is not available", ["chrome"]),
+            (["--yt-cookies", ""], "Requested format is not available", [""]),
         )
         for options, error, modes in cases:
             with self.subTest(options=options, error=error), \

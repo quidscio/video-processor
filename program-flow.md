@@ -25,7 +25,7 @@ Common:
 
 Cookie and diagnostic behavior:
 
-- Video and caption downloads use Chrome cookies by default. On `Video unavailable`, retry the failed video download or subtitle retrieval once without cookies. A successful anonymous video retry also disables cookies for subsequent caption retrieval.
+- Video and caption downloads use Chrome cookies by default. On `Video unavailable` or `Requested format is not available`, retry the failed video download or subtitle retrieval once without cookies. A successful anonymous video retry also disables cookies for subsequent caption retrieval.
 - Explicit `--yt-cookies BROWSER` uses that browser without the anonymous retry. Explicit `--yt-cookies ''` disables cookie-file loading and browser-cookie extraction for downloads, including inherited yt-dlp cookie settings.
 - Metadata naming probes do not explicitly request browser cookies; yt-dlp configuration files still apply to those probes.
 - `-D` logs runtime paths, cookie/retry choices, exact shell-quoted commands, verbose yt-dlp diagnostics, exit codes and timings. Download logs stream to stderr; metadata diagnostics are printed after each probe. Subtitle diagnostics include produced files and temporary-directory cleanup.
