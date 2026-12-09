@@ -18,9 +18,8 @@ import importlib.resources as pkg_resources
 from .config import WHISPER_MODEL, MODEL, TOKEN_LIMIT
 from .yt_dlp_runner import get_metadata, log_environment, run_yt_dlp, failure_message
 
-# Package version for --version flag
 try:
-    from importlib.metadata import version, PackageNotFoundError
+    from importlib.metadata import version
     _pkg_version = version("video-processor")
 except Exception:
     _pkg_version = "dev"
@@ -34,6 +33,14 @@ def get_global_timestamp() -> str:
     if _global_timestamp is None:
         _global_timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     return _global_timestamp
+
+def version_banner() -> str:
+    return f"Video Processor {_pkg_version} {get_global_timestamp()}"
+
+def show_version(ctx, param, value):
+    if value and not ctx.resilient_parsing:
+        click.echo(version_banner())
+        ctx.exit()
 
 def slugify_filename_component(text: str) -> str:
     """
@@ -156,7 +163,8 @@ class VersionedHelpCommand(click.Command):
 
 
 @click.command(cls=VersionedHelpCommand)
-@click.version_option(_pkg_version, "--version", "-V", prog_name="video-processor", message="%(prog)s %(version)s")
+@click.option("--version", "-V", is_flag=True, is_eager=True, expose_value=False,
+              callback=show_version, help="Show the version and exit.")
 @click.argument("source", type=str, required=False)
 @click.option(
     "-y", "--youtube", is_flag=True,
@@ -246,14 +254,7 @@ def main(
     """
     Transcribe and summarize a video/audio SOURCE (file path or YouTube URL) in Markdown.
     """
-    # Program start banner with timestamp
-    try:
-        from importlib.metadata import version
-        ver = version("video-processor")
-    except Exception:
-        ver = "dev"
-    timestamp = get_global_timestamp()
-    click.echo(f"== Video Processor {ver} {timestamp} ==")
+    click.echo(f"== {version_banner()} ==")
     
     # Log the command line execution
     command_line = shlex.join(sys.argv)
