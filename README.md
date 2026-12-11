@@ -180,8 +180,15 @@ and subtitle fallback. Format-selection checks use local metadata with the real
 yt-dlp executable and do not download media or contact YouTube. Those checks are
 skipped if yt-dlp is not installed alongside the Python interpreter running them.
 
-# Output behavior:
+### Output behavior
+
+By default, an absolute local input path saves the Markdown summary beside the input.
+Relative inputs and YouTube URLs save it in the current directory. Under WSL, you
+can pass an absolute Windows input path in single quotes to preserve backslashes.
+
 ```bash
+# Read a Windows recording under WSL and save the summary beside it
+video-processor 'C:\Users\alice\Videos\recording.mkv'
 # default (no -o): auto-save to title-derived filename
 video-processor -y https://youtu.be/VIDEO_ID
 # -o=: print to stdout instead of saving
@@ -332,6 +339,11 @@ video-processor [OPTIONS] SOURCE
 ```
 
 ## Configuration
+
+Run `video-processor --defaults` from your working directory to see the backend,
+LLM model, Whisper model and device, temperature, and token limit. It reads the
+same configuration and environment as a normal run. Options such as `-b`, `-l`,
+and `-w` override the reported values. `--defaults` needs no input file.
 
 You can specify defaults in a user-wide or project-local `config.toml`. Values in the project-local file override the user-wide settings unless you utilized the symlink option. Then, they are identical. 
 

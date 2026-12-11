@@ -15,7 +15,7 @@ import shlex
 from pathlib import Path
 from datetime import datetime
 import importlib.resources as pkg_resources
-from .config import WHISPER_MODEL, MODEL, TOKEN_LIMIT
+from .config import DEVICE, MODEL, TOKEN_LIMIT, WHISPER_MODEL
 from .yt_dlp_runner import get_metadata, log_environment, run_yt_dlp, failure_message
 
 try:
@@ -96,6 +96,36 @@ def generate_timestamp_suffix(backend: str, model: str) -> str:
     safe_model = slugify_filename_component(model)
     return f"_{safe_backend}_{safe_model}_{timestamp}"
 
+def translate_local_source(source: str) -> str:
+    """Translate absolute Windows paths for a CLI running under WSL."""
+    if os.name == "nt":
+        return source
+
+    if not (re.match(r"^[A-Za-z]:[/\\]", source) or source.startswith("\\\\")):
+        if re.match(r"^[A-Za-z]:[^/\\]", source) and not os.path.exists(source):
+            raise click.BadParameter(
+                "Use an absolute Windows path in single quotes or a WSL path. "
+                "Bash removes unquoted backslashes.",
+                param_hint="SOURCE",
+            )
+        return source
+
+    click.echo(f".. Translating Windows source {source!r} with wslpath")
+    try:
+        result = subprocess.run(
+            ["wslpath", "-u", source.replace("/", "\\")],
+            capture_output=True, text=True, check=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as exc:
+        detail = (getattr(exc, "stderr", None) or str(exc)).strip()
+        raise click.ClickException(f"Could not translate Windows source {source!r} with wslpath. {detail}") from exc
+
+    translated = result.stdout.rstrip("\n")
+    if not os.path.isabs(translated):
+        raise click.ClickException(f"wslpath did not return an absolute path for Windows source {source!r}.")
+    click.echo(f".. Translated Windows source to {translated!r}")
+    return translated
+
 def strip_media_creation_time(path: Path, debug: bool = False) -> None:
     """Remux media to remove embedded creation timestamps that Explorer may prefer over file mtime."""
     if path.suffix.lower() not in {".mp4", ".m4a", ".mov"}:
@@ -168,6 +198,7 @@ class VersionedHelpCommand(click.Command):
 @click.command(cls=VersionedHelpCommand)
 @click.option("--version", "-V", is_flag=True, is_eager=True, expose_value=False,
               callback=show_version, help="Show the version and exit.")
+@click.option("--defaults", is_flag=True, help="Show effective model and processing settings and exit.")
 @click.argument("source", type=str, required=False)
 @click.option(
     "-y", "--youtube", is_flag=True,
@@ -235,7 +266,8 @@ class VersionedHelpCommand(click.Command):
 @click.option(
     "-o", "--output",
     default=None, metavar="FILE",
-    help="Write summarization to FILE. Omit -o to auto-save with title-derived filename; use -o= to print to stdout instead."
+    help="Write the summary to FILE. With an absolute local SOURCE, the default is beside SOURCE. "
+         "Otherwise the default is the current folder. Use -o= to print to stdout."
 )
 def main(
     youtube: bool,
@@ -253,10 +285,25 @@ def main(
     output: str,
     debug: bool,
     source: str = None,
+    defaults: bool = False,
 ):
     """
     Transcribe and summarize a video/audio SOURCE (file path or YouTube URL) in Markdown.
     """
+    from .config import BACKEND as CONFIG_BACKEND
+
+    backend_used = backend or CONFIG_BACKEND
+    if defaults:
+        click.echo(
+            f"Backend = {backend_used}\n"
+            f"LLM model = {llm_model}\n"
+            f"Whisper model = {whisper_model}\n"
+            f"Whisper device = {DEVICE}\n"
+            f"Temperature = {temperature}\n"
+            f"Token limit = {token_limit}"
+        )
+        return
+
     click.echo(f"== {version_banner()} ==")
     
     # Log the command line execution
@@ -303,13 +350,12 @@ def main(
     if source is None:
         raise click.UsageError("Missing argument 'SOURCE'.")
 
-    # Determine which backend to use (CLI flag overrides project config)
-    from .config import BACKEND as CONFIG_BACKEND
+    local_source = transcript or not youtube
+    if local_source:
+        source = translate_local_source(source)
+
     if backend:
         os.environ['LLM_BACKEND'] = backend
-        backend_used = backend
-    else:
-        backend_used = CONFIG_BACKEND
 
     # Determine if source is a pre-existing transcript (flag or auto-detected extension)
     source_ext = os.path.splitext(source)[1].lower() if source else ""
@@ -516,13 +562,15 @@ def main(
     else:
         if output is None:
             # Auto-generate filename from video title
-            title = get_metadata(source, "title", debug=debug) if youtube else None
+            title = None if local_source else get_metadata(source, "title", debug=debug)
             title = title or os.path.splitext(os.path.basename(source))[0]
             # Use proper filename cleaning function
             slug = slugify_filename_component(title)
             # Add timestamp suffix to MD files
             timestamp_suffix = generate_timestamp_suffix(backend_used, llm_model)
             filename = slug + timestamp_suffix + ".md"
+            if local_source and os.path.isabs(source):
+                filename = os.path.join(os.path.dirname(source), filename)
         else:
             # Add timestamp suffix to custom output filename
             base_name = os.path.splitext(output)[0]
